@@ -29,6 +29,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.musicSource) private var musicSource = "spotify"
     @AppStorage(Prefs.mediaIdle) private var mediaIdle = 3.0
     @AppStorage(Prefs.showTrackChange) private var showTrackChange = true
+    @AppStorage(Prefs.hoverTitleOnly) private var hoverTitleOnly = true
     @AppStorage(Prefs.showVolume) private var showVolume = false
     @AppStorage(Prefs.volumeDuration) private var volumeDuration = 1.0
     @AppStorage(Prefs.showBattery) private var showBattery = true
@@ -224,6 +225,7 @@ struct SettingsView: View {
                 Toggle("Show what is playing when collapsed", isOn: $showMedia)
                 slider("Hide after pausing for", value: $mediaIdle, range: 0...30, unit: "s", digits: 0)
                 Toggle("Show a new song’s title under the notch", isOn: $showTrackChange)
+                Toggle("On a notch, hovering shows only the song’s title (a click opens the player)", isOn: $hoverTitleOnly)
             } footer: {
                 Text("Nook only follows the chosen music app. Video in a browser, Netflix, YouTube or any other player never appears.")
             }

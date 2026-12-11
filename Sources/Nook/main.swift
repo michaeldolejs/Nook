@@ -143,6 +143,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &cancellables)
         media.$title
             .removeDuplicates()
+            .sink { [weak self] title in self?.model.trackTitle = title }
+            .store(in: &cancellables)
+        media.$title
+            .removeDuplicates()
             .scan(("", "")) { ($0.1, $1) }
             .sink { [weak self] old, new in if !old.isEmpty, !new.isEmpty { self?.peekTrack(new) } }
             .store(in: &cancellables)
@@ -360,7 +364,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             closeWork?.cancel()
             closeWork = nil
             // With an alert waiting, hovering opens the thread list, not the player.
-            guard !model.expanded, Prefs.bool(Prefs.openOnHover) else { return }
+            // On a notch hovering may only name the song; a click opens it.
+            guard !model.expanded, Prefs.bool(Prefs.openOnHover), !model.hoverTitleOnly || !model.alerts.isEmpty else { return }
             // Only the pointer up in the menu-bar strip opens it, so passing
             // just below the notch does not. The left half opens the player,
             // the right half the agent threads.
@@ -513,3 +518,4 @@ let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()
+

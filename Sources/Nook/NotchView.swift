@@ -137,7 +137,7 @@ private struct CollapsedContent: View {
     var body: some View {
         VStack(spacing: 0) {
             slots
-            if model.showsPeek, let title = model.peekTitle {
+            if model.showsPeek, let title = model.shownTitle {
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)

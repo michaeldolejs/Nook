@@ -38,6 +38,15 @@ final class NotchModel: ObservableObject {
     @Published var alerts: [AgentAlert] = []
     /// Title of a song that just started, shown under a real notch for a moment.
     @Published var peekTitle: String?
+    /// The song now loaded in Spotify.
+    @Published var trackTitle = ""
+    /// On a real notch, hovering only names the song; a click opens the player.
+    var hoverTitleOnly: Bool { hasPhysicalNotch && Prefs.bool(Prefs.hoverTitleOnly) }
+    /// The title under the notch: a new song for a moment, or while hovering.
+    var shownTitle: String? {
+        if let peekTitle { return peekTitle }
+        return hovering && hoverTitleOnly && !expanded && !trackTitle.isEmpty ? trackTitle : nil
+    }
     /// Agent threads seen on this Mac (key: `AgentSession.id`) and on the other Mac.
     @Published var sessions: [String: AgentSession] = [:]
     @Published var remoteSessions: [String: [AgentSession]] = [:]
@@ -156,7 +165,7 @@ final class NotchModel: ObservableObject {
     }
 
     var showsPeek: Bool {
-        peekTitle != nil && hasPhysicalNotch && mediaVisible && alerts.isEmpty && hud == nil
+        shownTitle != nil && hasPhysicalNotch && showsMedia && alerts.isEmpty && hud == nil
     }
 
     var currentSize: CGSize { expanded ? expandedSize : collapsedSize }
