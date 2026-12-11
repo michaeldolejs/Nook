@@ -40,12 +40,14 @@ final class NotchModel: ObservableObject {
     @Published var peekTitle: String?
     /// The song now loaded in Spotify.
     @Published var trackTitle = ""
+    /// The pointer is over the music side of the notch.
+    @Published var hoveringMusic = false
     /// On a real notch, hovering only names the song; a click opens the player.
     var hoverTitleOnly: Bool { hasPhysicalNotch && Prefs.bool(Prefs.hoverTitleOnly) }
     /// The title under the notch: a new song for a moment, or while hovering.
     var shownTitle: String? {
         if let peekTitle { return peekTitle }
-        return hovering && hoverTitleOnly && !expanded && !trackTitle.isEmpty ? trackTitle : nil
+        return hoveringMusic && hoverTitleOnly && !expanded && !trackTitle.isEmpty ? trackTitle : nil
     }
     /// Agent threads seen on this Mac (key: `AgentSession.id`) and on the other Mac.
     @Published var sessions: [String: AgentSession] = [:]

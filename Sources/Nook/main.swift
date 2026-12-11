@@ -364,12 +364,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             closeWork?.cancel()
             closeWork = nil
             // With an alert waiting, hovering opens the thread list, not the player.
-            // On a notch hovering may only name the song; a click opens it.
-            guard !model.expanded, Prefs.bool(Prefs.openOnHover), !model.hoverTitleOnly || !model.alerts.isEmpty else { return }
+            guard !model.expanded, Prefs.bool(Prefs.openOnHover) else { return }
             // Only the pointer up in the menu-bar strip opens it, so passing
             // just below the notch does not. The left half opens the player,
             // the right half the agent threads.
-            guard let target = model.hoverTarget(at: NSEvent.mouseLocation, on: screen) else {
+            let target = model.hoverTarget(at: NSEvent.mouseLocation, on: screen)
+            // On a notch the music side only names the song (a click opens the
+            // player); the agents side opens the thread list.
+            let musicSide = model.hoverTitleOnly && model.alerts.isEmpty
+                && (target ?? (NSEvent.mouseLocation.x < screen.frame.midX ? .player : .agents)) == .player
+            if model.hoveringMusic != musicSide { model.hoveringMusic = musicSide }
+            guard let target, !(musicSide && target == .player) else {
                 openWork?.cancel()
                 openWork = nil
                 return
@@ -385,6 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             openWork?.cancel()
             openWork = nil
+            if model.hoveringMusic { model.hoveringMusic = false }
             guard model.expanded, closeWork == nil else { return }
             closeWork = schedule(after: Prefs.double(Prefs.closeDelay)) { [weak self] in
                 self?.closeWork = nil
