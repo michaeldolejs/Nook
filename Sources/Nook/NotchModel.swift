@@ -187,11 +187,10 @@ final class NotchModel: ObservableObject {
         // The right half belongs to the agents while Claude or Codex is open (it
         // shows their status then); otherwise it is the player's waveform.
         let hasThreads = agentAppRunning && !threads.isEmpty
-        switch (mediaVisible, hasThreads) {
-        case (true, true): return point.x < screen.frame.midX ? .player : .agents
-        case (false, true): return .agents
-        default: return .player
-        }
+        // Halves whenever there is something on both sides: the player (even
+        // paused and hidden) on the left, the agents on the right.
+        guard hasThreads else { return .player }
+        return point.x < screen.frame.midX ? .player : .agents
     }
 
     func show(_ hud: HUD) {
