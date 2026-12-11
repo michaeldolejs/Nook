@@ -74,7 +74,7 @@ struct NotchView: View {
             guard !model.expanded else { return }
             // A waiting alert takes the click straight to the agent.
             if let alert = model.alerts.first { alert.openApp() } else {
-                model.panel = model.mediaVisible || model.workingCount == 0 ? .player : .agents
+                model.panel = model.showsMedia || model.workingCount == 0 ? .player : .agents
                 model.expanded = true
             }
         }
@@ -129,7 +129,7 @@ private struct CollapsedContent: View {
     /// Music beside a real notch: the cover sits as far from the side as from
     /// the bottom, and the right side mirrors it.
     private var mediaSlots: Bool {
-        !usesCenter && model.mediaVisible && model.hud == nil && model.alerts.isEmpty
+        !usesCenter && model.showsMedia && model.hud == nil && model.alerts.isEmpty
     }
     private var artworkSize: CGFloat { (model.baseSize.height - 10) * 0.9 }
     private var mediaInset: CGFloat { (model.baseSize.height - artworkSize) / 2 }
@@ -208,7 +208,7 @@ private struct CollapsedContent: View {
             if !model.alerts.isEmpty {
                 // The other Mac's alert shows that Mac; this one's the sparkle.
                 symbol(model.alerts.first?.host.isEmpty == false ? "desktopcomputer" : "sparkle", color: .orange)
-            } else if model.mediaVisible {
+            } else if model.showsMedia {
                 let size = artworkSize
                 Artwork(image: media.artwork, size: size, radius: 5)
                     .overlay {
@@ -252,7 +252,7 @@ private struct CollapsedContent: View {
             case nil:
                 if let alert = model.alerts.first {
                     line(alert.title, alert.message)
-                } else if model.mediaVisible {
+                } else if model.showsMedia {
                     line(media.title, media.artist)
                 } else if model.workingCount > 0 {
                     line(model.workingName, "Working")
@@ -283,7 +283,7 @@ private struct CollapsedContent: View {
                     // From the other Mac the label names that Mac instead.
                     label(alert.host.isEmpty ? alert.displayName : alert.host)
                 }
-            } else if model.mediaVisible {
+            } else if model.showsMedia {
                 // Beside the music, the right side tells how the agents are doing.
                 // With Claude or Codex open the right side shows the agents;
                 // otherwise the waveform.

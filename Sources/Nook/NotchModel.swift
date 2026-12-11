@@ -29,6 +29,11 @@ final class NotchModel: ObservableObject {
     @Published var baseSize = NotchModel.standardNotch
     @Published var hasPhysicalNotch = false
     @Published var mediaVisible = false
+    /// Spotify has a song loaded, even paused and hidden from the notch.
+    @Published var hasTrack = false
+    /// Music shows in the notch: while it plays, or, when hidden, as soon as
+    /// the pointer comes near, so the notch slides out to its sides.
+    var showsMedia: Bool { mediaVisible || (hovering && hasTrack && Prefs.bool(Prefs.showMedia)) }
     /// Alerts from Claude and Codex that are still waiting for the user.
     @Published var alerts: [AgentAlert] = []
     /// Title of a song that just started, shown under a real notch for a moment.
@@ -117,7 +122,7 @@ final class NotchModel: ObservableObject {
     }
 
     /// True when the collapsed notch has something to show.
-    var isActive: Bool { hud != nil || mediaVisible || !alerts.isEmpty || workingCount > 0 }
+    var isActive: Bool { hud != nil || showsMedia || !alerts.isEmpty || workingCount > 0 }
 
     /// Width of one side slot next to the centre when collapsed.
     var sideWidth: CGFloat {
@@ -134,7 +139,7 @@ final class NotchModel: ObservableObject {
             if let alert = alerts.first { return alert.host.isEmpty ? 58 : 84 }
             // The agent status fits the same slot as the waveform, so the notch
             // does not grow over the menu bar icons next to it.
-            if mediaVisible { return baseSize.height }
+            if showsMedia { return baseSize.height }
             return 40
         }
     }

@@ -137,6 +137,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Only a switch from one song to another counts; the first song read
         // at launch, or after nothing was playing, does not.
         media.$title
+            .map { !$0.isEmpty }
+            .removeDuplicates()
+            .sink { [weak self] has in self?.model.hasTrack = has }
+            .store(in: &cancellables)
+        media.$title
             .removeDuplicates()
             .scan(("", "")) { ($0.1, $1) }
             .sink { [weak self] old, new in if !old.isEmpty, !new.isEmpty { self?.peekTrack(new) } }
