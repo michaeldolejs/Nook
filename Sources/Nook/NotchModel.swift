@@ -40,6 +40,9 @@ final class NotchModel: ObservableObject {
     @Published var peekTitle: String?
     /// The song now loaded in Spotify.
     @Published var trackTitle = ""
+    @Published var trackArtist = ""
+    /// Which thread the last "Done" was about.
+    @Published var doneThread = ""
     /// The pointer is over the music side of the notch.
     @Published var hoveringMusic = false
     /// On a real notch, hovering only names the song; a click opens the player.
@@ -166,8 +169,18 @@ final class NotchModel: ObservableObject {
                height: baseSize.height + (hovering ? 4 : 0) + (showsPeek ? Self.peekHeight : 0))
     }
 
+    /// The line under a real notch: what Claude or Codex needs, or the song.
+    var underLine: (lead: String, rest: String)? {
+        guard hasPhysicalNotch, !expanded else { return nil }
+        if case .done(let name) = hud { return (name, doneThread.isEmpty ? "Done" : "Done · " + doneThread) }
+        guard hud == nil else { return nil }
+        if let alert = alerts.first { return (alert.title, alert.message) }
+        if showsMedia, let title = shownTitle { return (title, title == trackTitle ? trackArtist : "") }
+        return nil
+    }
+
     var showsPeek: Bool {
-        shownTitle != nil && hasPhysicalNotch && showsMedia && alerts.isEmpty && hud == nil
+        underLine != nil
     }
 
     var currentSize: CGSize { expanded ? expandedSize : collapsedSize }

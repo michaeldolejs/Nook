@@ -145,6 +145,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .removeDuplicates()
             .sink { [weak self] title in self?.model.trackTitle = title }
             .store(in: &cancellables)
+        media.$artist
+            .removeDuplicates()
+            .sink { [weak self] artist in self?.model.trackArtist = artist }
+            .store(in: &cancellables)
         media.$title
             .removeDuplicates()
             .scan(("", "")) { ($0.1, $1) }
@@ -242,9 +246,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let info = note.userInfo ?? [:]
         let source = info["source"] as? String ?? ""
         let session = info["session"] as? String ?? ""
-        let title = source == "claude" ? ClaudeSessions.entry(for: session)?.title ?? "" : ""
-        model.note(source: source, session: session, state: state,
-                   folder: info["folder"] as? String ?? "", prompt: info["prompt"] as? String ?? "", title: title)
+        let folder = info["folder"] as? String ?? "", prompt = info["prompt"] as? String ?? ""
+        // Looking up a new thread's title reads the Claude app's records, which
+        // can take a while: never on the main thread, so notices show at once.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let title = source == "claude" ? ClaudeSessions.entry(for: session)?.title ?? "" : ""
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.model.note(source: source, session: session, state: state,
+                                folder: folder, prompt: prompt, title: title)
+                if state == .done, case .done = self.model.hud, self.model.doneThread.isEmpty {
+                    self.model.doneThread = title.isEmpty
+                        ? self.model.localThreads.first { $0.source == source && $0.session == session }?.title ?? ""
+                        : title
+                }
+            }
+        }
     }
 
     private var inMissionControl = false
@@ -324,6 +341,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let source = note.userInfo?["source"] as? String else { return }
         noteThread(note, state: .done)
         guard Prefs.bool(Prefs.showAgents), Prefs.bool(Prefs.showAgentDone), model.alerts.isEmpty else { return }
+        let session = note.userInfo?["session"] as? String ?? ""
+        model.doneThread = model.localThreads.first { $0.source == source && $0.session == session }?.title ?? ""
         model.show(.done(AgentBridge.displayName(for: source)))
     }
 

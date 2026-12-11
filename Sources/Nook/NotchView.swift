@@ -137,9 +137,10 @@ private struct CollapsedContent: View {
     var body: some View {
         VStack(spacing: 0) {
             slots
-            if model.showsPeek, let title = model.shownTitle {
-                // Song and artist, as on a display without a notch.
-                line(title, title == media.title ? media.artist : "")
+            if let under = model.underLine {
+                // Song and artist, as on a display without a notch, or what an
+                // agent needs.
+                line(under.lead, under.rest)
                     .padding(.horizontal, NotchModel.ear + 8)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .frame(height: NotchModel.peekHeight, alignment: .top)
