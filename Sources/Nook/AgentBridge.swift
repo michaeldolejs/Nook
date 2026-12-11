@@ -7,6 +7,12 @@ struct AgentAlert: Identifiable, Equatable {
     let message: String
     /// Agent session the alert belongs to, so several sessions count separately.
     var session = ""
+    /// The other Mac the alert comes from; empty for this Mac.
+    var host = ""
+    var created = Date()
+
+    /// Name with the other Mac added when the alert is not from this one.
+    var title: String { host.isEmpty ? displayName : "\(displayName) · \(host)" }
 
     var displayName: String {
         switch source {
@@ -25,11 +31,13 @@ struct AgentAlert: Identifiable, Equatable {
         }
     }
 
-    /// Opens the agent where it is waiting. For Claude that is the session
-    /// itself (Claude's own `claude://code/continue` link), or its list of
-    /// sessions waiting for input; Codex has no such link, so it just comes forward.
+    /// Opens the agent where it is waiting: Claude's own `claude://code/continue`
+    /// link (or its list of sessions waiting for input), Codex's `codex://threads/`
+    /// link. An alert from the other Mac can only bring the app forward here.
     func openApp() {
-        if source == "claude" {
+        if host.isEmpty, source == "codex", UUID(uuidString: session) != nil,
+           let url = URL(string: "codex://threads/\(session.lowercased())"), NSWorkspace.shared.open(url) { return }
+        if host.isEmpty, source == "claude" {
             let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
             let path = session.isEmpty || session.rangeOfCharacter(from: allowed.inverted) != nil
                 ? "needs-input?source=nook"
@@ -44,6 +52,31 @@ struct AgentAlert: Identifiable, Equatable {
                 return
             }
         }
+    }
+}
+
+/// One Claude or Codex thread and what it is doing.
+struct AgentSession: Identifiable, Equatable {
+    enum State: String {
+        case waiting, working, done
+        var rank: Int { self == .waiting ? 0 : self == .working ? 1 : 2 }
+    }
+
+    let source: String
+    let session: String
+    var host = ""
+    var folder = ""
+    var prompt = ""
+    var state: State
+    var updated: Date
+
+    var id: String { "\(host)|\(source)|\(session)" }
+    var displayName: String { AgentBridge.displayName(for: source) }
+
+    func open() {
+        var alert = AgentAlert(source: source, message: "", session: session)
+        alert.host = host
+        alert.openApp()
     }
 }
 
@@ -72,21 +105,22 @@ enum AgentBridge {
             let json = parse(readStandardInput())
             DistributedNotificationCenter.default().postNotificationName(
                 cleared, object: nil,
-                userInfo: ["source": args[2].lowercased(), "session": session(from: json)],
+                userInfo: details(from: json).merging(["source": args[2].lowercased(), "session": session(from: json)]) { $1 },
                 deliverImmediately: true)
             return true
         case "--done":
-            _ = readStandardInput()
-            postFinished(source: args[2].lowercased())
+            let json = parse(readStandardInput())
+            postFinished(source: args[2].lowercased(), json: json)
             return true
         case "--hook":
             let source = args[2].lowercased()
             let json = args.count > 3 ? parse(Data(args[3].utf8)) : parse(readStandardInput())
             // A finished turn is only a brief notice; everything else waits for the user.
             if json["type"] as? String == "agent-turn-complete" || json["hook_event_name"] as? String == "Stop" {
-                postFinished(source: source)
+                postFinished(source: source, json: json)
             } else {
-                post(source: source, message: message(from: json, source: source), session: session(from: json))
+                post(source: source, message: message(from: json, source: source), session: session(from: json),
+                     extra: details(from: json))
             }
             return true
         default:
@@ -165,19 +199,32 @@ enum AgentBridge {
         json["session_id"] as? String ?? json["thread-id"] as? String ?? ""
     }
 
-    private static func postFinished(source: String) {
+    private static func postFinished(source: String, json: [String: Any]) {
         DistributedNotificationCenter.default().postNotificationName(
-            finished, object: nil, userInfo: ["source": source], deliverImmediately: true)
+            finished, object: nil,
+            userInfo: details(from: json).merging(["source": source, "session": session(from: json)]) { $1 },
+            deliverImmediately: true)
+    }
+
+    /// Where the agent works and what it was last asked, for the thread list.
+    private static func details(from json: [String: Any]) -> [String: String] {
+        var out: [String: String] = [:]
+        if let cwd = json["cwd"] as? String, !cwd.isEmpty { out["folder"] = URL(fileURLWithPath: cwd).lastPathComponent }
+        // Claude: the prompt just sent. Codex: the last message the user typed.
+        let prompt = json["prompt"] as? String ?? (json["input-messages"] as? [String])?.last ?? ""
+        let line = prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        if !line.isEmpty { out["prompt"] = String(line.prefix(160)) }
+        return out
     }
 
     static func displayName(for source: String) -> String {
         AgentAlert(source: source, message: "").displayName
     }
 
-    private static func post(source: String, message: String, session: String = "") {
+    private static func post(source: String, message: String, session: String = "", extra: [String: String] = [:]) {
         DistributedNotificationCenter.default().postNotificationName(
             notification, object: nil,
-            userInfo: ["source": source, "message": message, "session": session],
+            userInfo: extra.merging(["source": source, "message": message, "session": session]) { $1 },
             deliverImmediately: true)
     }
 

@@ -46,7 +46,13 @@ struct NotchView: View {
 
         ZStack(alignment: .top) {
             shape.fill(.black)
-            if model.expanded {
+            if model.expanded, model.panel == .agents {
+                ThreadList(model: model)
+                    .transition(.asymmetric(
+                        insertion: .blurFade.combined(with: .scale(scale: 0.9, anchor: .top))
+                            .animation(.spring(response: 0.42, dampingFraction: 0.86).delay(0.07)),
+                        removal: .blurFade.animation(.easeOut(duration: 0.12))))
+            } else if model.expanded {
                 ExpandedContent(model: model, media: media, battery: battery)
                     .transition(.asymmetric(
                         insertion: .blurFade.combined(with: .scale(scale: 0.9, anchor: .top))
@@ -67,7 +73,10 @@ struct NotchView: View {
         .onTapGesture {
             guard !model.expanded else { return }
             // A waiting alert takes the click straight to the agent.
-            if let alert = model.alerts.first { alert.openApp() } else { model.expanded = true }
+            if let alert = model.alerts.first { alert.openApp() } else {
+                model.panel = model.mediaVisible || model.workingCount == 0 ? .player : .agents
+                model.expanded = true
+            }
         }
         .contextMenu {
             Button("Settings…") { NotificationCenter.default.post(name: .nookOpenSettings, object: nil) }
@@ -188,6 +197,8 @@ private struct CollapsedContent: View {
                 symbol("sparkle", color: .orange)
             } else if model.mediaVisible {
                 Artwork(image: media.artwork, size: (model.baseSize.height - 10) * 0.95, radius: 5)
+            } else if model.workingCount > 0 {
+                WorkingSparkle()
             }
         }
     }
@@ -207,9 +218,11 @@ private struct CollapsedContent: View {
                 line(name, "Done")
             case nil:
                 if let alert = model.alerts.first {
-                    line(alert.displayName, alert.message)
+                    line(alert.title, alert.message)
                 } else if model.mediaVisible {
                     line(media.title, media.artist)
+                } else if model.workingCount > 0 {
+                    line(model.workingName, "Working")
                 }
             }
         } else {
@@ -237,8 +250,19 @@ private struct CollapsedContent: View {
                     label(alert.displayName)
                 }
             } else if model.mediaVisible {
-                PlayingBars(active: media.isPlaying)
-                    .frame(width: 16, height: 12)
+                // Beside the music, the right side tells how the agents are doing.
+                // While an agent works the right side shows it; otherwise the waveform.
+                if model.workingCount > 0 {
+                    AgentStatus(working: model.workingCount, threads: model.threads.count)
+                } else {
+                    PlayPauseBars(media: media)
+                        .frame(width: 16, height: 12)
+                }
+            } else if model.workingCount > 0 {
+                Text("\(model.workingCount)")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.7))
+                    .padding(.horizontal, 6)
             }
         }
     }
@@ -287,8 +311,11 @@ private struct ExpandedContent: View {
                         .foregroundStyle(.white.opacity(0.55))
                         .lineLimit(1)
                 }
+                // The song's name opens the player app, just like the cover.
+                .contentShape(Rectangle())
+                .onTapGesture { media.openSourceApp() }
                 Spacer(minLength: 8)
-                PlayingBars(active: media.isPlaying)
+                PlayPauseBars(media: media)
                     .frame(width: 16, height: 14)
                     .opacity(media.hasTrack ? 1 : 0)
             }
@@ -376,7 +403,7 @@ private struct AlertRow: View {
             Image(systemName: "sparkle")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.orange)
-            Text(alert.displayName)
+            Text(alert.title)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white)
             Text(alert.message)
@@ -503,5 +530,155 @@ private struct PlayingBars: View {
         let i = Double(index)
         let phase: Double = sin(time * (2.4 + i * 0.6) + i * 1.7)
         return CGFloat(0.35 + 0.65 * abs(phase))
+    }
+}
+
+/// The waveform doubles as a play/pause switch: a click stops the music,
+/// another starts it again. Paused, the bars lie flat.
+private struct PlayPauseBars: View {
+    @ObservedObject var media: MediaController
+
+    var body: some View {
+        PlayingBars(active: media.isPlaying)
+            .padding(6)
+            .contentShape(Rectangle())
+            .onTapGesture { media.playPause() }
+            .padding(-6)
+            .help(media.isPlaying ? "Pause" : "Play")
+    }
+}
+
+/// An agent is at work: a slowly breathing orange sparkle.
+private struct WorkingSparkle: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            Image(systemName: "sparkle")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.orange)
+                .opacity(0.55 + 0.45 * (0.5 + 0.5 * sin(t * 2.2)))
+                .rotationEffect(.degrees(t.truncatingRemainder(dividingBy: 8) * 45))
+        }
+    }
+}
+
+/// Agent status beside the music: a sparkle that breathes orange while an
+/// agent works (faint when all is quiet) and how many threads there are.
+private struct AgentStatus: View {
+    let working: Int
+    let threads: Int
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if working > 0 {
+                WorkingSparkle()
+            } else {
+                Image(systemName: "sparkle")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.3))
+            }
+            if threads > 0 {
+                Text("\(threads)")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(working > 0 ? Color.orange : Color.white.opacity(0.5))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: working)
+    }
+}
+
+// MARK: Threads
+
+/// Expanded list of Claude and Codex threads: what each one is doing.
+private struct ThreadList: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        let threads = Array(model.threads.prefix(6))
+        VStack(spacing: 0) {
+            if threads.isEmpty {
+                Text("No threads yet")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .frame(height: NotchModel.threadRowHeight)
+            }
+            ForEach(threads) { thread in
+                ThreadRow(model: model, thread: thread)
+            }
+        }
+        .padding(.top, model.topInset + 10)
+        .padding(.horizontal, model.hasPhysicalNotch ? 14 : 12)
+        .padding(.bottom, 10)
+        .frame(width: model.expandedSize.width, height: model.expandedSize.height, alignment: .top)
+    }
+}
+
+private struct ThreadRow: View {
+    @ObservedObject var model: NotchModel
+    let thread: AgentSession
+
+    private var title: String {
+        [thread.displayName, thread.folder, thread.host].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var detail: String {
+        switch thread.state {
+        case .waiting:
+            return model.alerts.first { $0.session == thread.session && $0.host == thread.host }?.message ?? "Needs you"
+        case .working: return thread.prompt.isEmpty ? "Working…" : thread.prompt
+        case .done: return thread.prompt.isEmpty ? "Done" : thread.prompt
+        }
+    }
+
+    private var age: String {
+        let seconds = Int(Date().timeIntervalSince(thread.updated))
+        if seconds < 60 { return "now" }
+        if seconds < 3600 { return "\(seconds / 60)m" }
+        return "\(seconds / 3600)h"
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch thread.state {
+        case .working: WorkingSparkle()
+        case .waiting:
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.orange)
+        case .done:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.green.opacity(0.8))
+        }
+    }
+
+    var body: some View {
+        let hovered = model.hoveredControl == thread.id
+        HStack(spacing: 9) {
+            icon.frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(thread.state == .done ? 0.45 : 0.65))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 6)
+            Text(age)
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.4))
+        }
+        .padding(.horizontal, 8)
+        .frame(height: NotchModel.threadRowHeight)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.white.opacity(hovered ? 0.1 : 0)))
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { model.hoveredControl = thread.id } else if model.hoveredControl == thread.id { model.hoveredControl = nil }
+        }
+        .onTapGesture {
+            thread.open()
+            model.forget(thread)
+        }
     }
 }

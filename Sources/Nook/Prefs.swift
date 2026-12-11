@@ -27,6 +27,8 @@ enum Prefs {
     static let showAgents = "showAgents"
     static let agentSound = "agentSound"
     static let showAgentDone = "showAgentDone"
+    static let showWorking = "showWorking"
+    static let shareAcrossMacs = "shareAcrossMacs"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -54,6 +56,8 @@ enum Prefs {
             showAgents: true,
             agentSound: false,
             showAgentDone: true,
+            showWorking: true,
+            shareAcrossMacs: true,
         ])
     }
 

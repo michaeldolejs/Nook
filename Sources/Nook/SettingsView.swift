@@ -36,6 +36,8 @@ struct SettingsView: View {
     @AppStorage(Prefs.showAgents) private var showAgents = true
     @AppStorage(Prefs.agentSound) private var agentSound = false
     @AppStorage(Prefs.showAgentDone) private var showAgentDone = true
+    @AppStorage(Prefs.showWorking) private var showWorking = true
+    @AppStorage(Prefs.shareAcrossMacs) private var shareAcrossMacs = true
 
 
 
@@ -231,6 +233,8 @@ struct SettingsView: View {
             Section {
                 Toggle("Show when Claude or Codex needs something", isOn: $showAgents)
                 Toggle("Briefly show when they finish", isOn: $showAgentDone)
+                Toggle("Show while they are working", isOn: $showWorking)
+                Toggle("Share alerts with my other Mac (via Dropbox)", isOn: $shareAcrossMacs)
                 Toggle("Play sound", isOn: $agentSound)
             } footer: {
                 Text("An alert takes the place of music in the notch and stays until it is resolved: the agent carries on, you click the alert, or you dismiss it. Alerts are sent by hooks, see hooks/README.md in the project folder.")

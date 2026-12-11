@@ -48,7 +48,25 @@ if os.path.exists(path):
     text = open(path).read()
     match = re.search(r"^notify\s*=\s*\[(.*?)\]\s*$", text, re.M | re.S)
     if match and "codex-notify.sh" in match.group(1):
-        print("Codex: already connected")
+        # The project folder may have moved (Notch → Nook): point every copy of
+        # the wrapper path, plain or JSON-escaped inside another tool's
+        # argument, at this folder.
+        old = match.group(1)
+        new, pos = old, 0
+        while (end := new.find("codex-notify.sh", pos)) >= 0:
+            end += len("codex-notify.sh")
+            start = new.rfind('"', 0, end) + 1
+            found = new[start:end]
+            escaped = "\\/" in found
+            target = wrapper.replace("/", "\\\\/") if escaped else wrapper
+            new = new[:start] + target + new[end:]
+            pos = start + len(target)
+        if new != old:
+            shutil.copy(path, f"{path}.bak-{stamp}")
+            open(path, "w").write(text[:match.start(1)] + new + text[match.end(1):])
+            print("Codex: wrapper path updated")
+        else:
+            print("Codex: already connected")
     else:
         shutil.copy(path, f"{path}.bak-{stamp}")
         previous = match.group(1).strip() if match else ""

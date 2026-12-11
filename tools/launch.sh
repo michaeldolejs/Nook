@@ -19,7 +19,8 @@ if (( needs_build )); then
     echo "This Mac needs Apple's Command Line Tools. Install them from the dialog that just opened, then start Nook again." >&2
     exit 1
   fi
-  osascript -e 'display notification "Building Nook, this takes about half a minute." with title "Nook"'
+  # Automatic rebuilds (NOOK_QUIET, see AutoUpdater) happen without a notice.
+  [[ -z "$NOOK_QUIET" ]] && osascript -e 'display notification "Building Nook, this takes about half a minute." with title "Nook"'
   # The log lands in the project folder too, so it syncs to the other Mac.
   mkdir -p logs
   LOG="logs/build-$(scutil --get LocalHostName 2>/dev/null || hostname -s).log"

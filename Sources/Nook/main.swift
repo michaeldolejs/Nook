@@ -28,6 +28,8 @@ final class NotchPanel: NSPanel {
 enum Debug {
     static let capturable = ProcessInfo.processInfo.environment["NOOK_DEBUG_CAPTURE"] != nil
     static let startExpanded = ProcessInfo.processInfo.environment["NOOK_DEBUG_EXPANDED"] != nil
+    /// NOOK_DEBUG_EXPANDED=agents opens the thread list instead of the player.
+    static let startWithThreads = ProcessInfo.processInfo.environment["NOOK_DEBUG_EXPANDED"] == "agents"
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -49,6 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var closeWork: DispatchWorkItem?
     /// The player opened by itself for a new song; it closes again on its own.
     private var peekWork: DispatchWorkItem?
+    /// Which half of the notch the pending hover-open is for.
+    private var openTarget: NotchModel.Panel?
+    private let sync = AgentSync()
+    private let updater = AutoUpdater()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Prefs.registerDefaults()
@@ -59,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applySharingType()
         layout()
         panel.orderFrontRegardless()
+        model.panel = Debug.startWithThreads ? .agents : .player
         model.expanded = Debug.startExpanded
 
         media.start()
@@ -86,6 +93,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.handleVolumeKey(key, isDown: isDown, modifiers: modifiers) ?? false
         }
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.updateMediaKeyTap() }
+        Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            self?.model.pruneSessions()
+            self?.publishAgents()
+        }
+        sync.onRemote = { [weak self] host, alerts, threads in
+            guard let self else { return }
+            self.model.setRemote(Prefs.bool(Prefs.showAgents) ? alerts : [], from: host)
+            if self.model.remoteSessions[host] ?? [] != threads { self.model.remoteSessions[host] = threads }
+        }
+        model.$alerts.combineLatest(model.$sessions)
+            .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+            .sink { [weak self] _ in self?.publishAgents() }
+            .store(in: &cancellables)
+        sync.start()
+        updater.start()
         updateMediaKeyTap()
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(agentNotified(_:)), name: AgentBridge.notification,
@@ -199,28 +221,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if model.mediaVisible != visible { model.mediaVisible = visible }
     }
 
+    private func noteThread(_ note: Notification, state: AgentSession.State) {
+        let info = note.userInfo ?? [:]
+        model.note(source: info["source"] as? String ?? "", session: info["session"] as? String ?? "", state: state,
+                   folder: info["folder"] as? String ?? "", prompt: info["prompt"] as? String ?? "")
+    }
+
+    private func publishAgents() {
+        sync.publish(alerts: model.alerts, threads: Array(model.sessions.values))
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        sync.publish(alerts: [], threads: [])
+    }
+
     /// A finished turn shows for a moment, unless something more pressing is up.
     @objc private func agentFinished(_ note: Notification) {
-        guard Prefs.bool(Prefs.showAgents), Prefs.bool(Prefs.showAgentDone),
-              let source = note.userInfo?["source"] as? String, model.alerts.isEmpty else { return }
+        guard let source = note.userInfo?["source"] as? String else { return }
+        noteThread(note, state: .done)
+        guard Prefs.bool(Prefs.showAgents), Prefs.bool(Prefs.showAgentDone), model.alerts.isEmpty else { return }
         model.show(.done(AgentBridge.displayName(for: source)))
     }
 
     @objc private func agentCleared(_ note: Notification) {
         guard let source = note.userInfo?["source"] as? String else { return }
-        model.resolve(source: source, session: note.userInfo?["session"] as? String ?? "")
+        let session = note.userInfo?["session"] as? String ?? ""
+        model.resolve(source: source, session: session)
+        // A prompt sent or a tool finished: the agent is at work.
+        noteThread(note, state: .working)
     }
 
     /// Codex has no "carried on" hook, so switching to its app counts as resolving.
     @objc private func appActivated(_ note: Notification) {
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               let id = app.bundleIdentifier else { return }
-        for alert in model.alerts where alert.source == "codex" && alert.bundleIDs.contains(id) {
+        for alert in model.alerts where alert.host.isEmpty && alert.source == "codex" && alert.bundleIDs.contains(id) {
             model.dismiss(alert)
         }
     }
 
     @objc private func agentNotified(_ note: Notification) {
+        noteThread(note, state: .waiting)
         guard Prefs.bool(Prefs.showAgents), let alert = AgentBridge.alert(from: note) else { return }
         model.add(alert)
         if Prefs.bool(Prefs.agentSound) { NSSound(named: "Glass")?.play() }
@@ -241,15 +282,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // With an alert waiting, hovering does not pull the player open.
             guard !model.expanded, model.alerts.isEmpty, Prefs.bool(Prefs.openOnHover) else { return }
             // Only the pointer up in the menu-bar strip opens it, so passing
-            // just below the notch does not.
-            guard model.openZone(on: screen).contains(NSEvent.mouseLocation) else {
+            // just below the notch does not. The left half opens the player,
+            // the right half the agent threads.
+            guard let target = model.hoverTarget(at: NSEvent.mouseLocation, on: screen) else {
                 openWork?.cancel()
                 openWork = nil
                 return
             }
-            guard openWork == nil else { return }
+            guard openWork == nil || openTarget != target else { return }
+            openWork?.cancel()
+            openTarget = target
             openWork = schedule(after: Prefs.double(Prefs.openDelay)) { [weak self] in
                 self?.openWork = nil
+                self?.model.panel = target
                 self?.model.expanded = true
             }
         } else {
