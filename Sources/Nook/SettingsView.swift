@@ -22,6 +22,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.hideOnCapture) private var hideOnCapture = true
     @AppStorage(Prefs.hideDuringCalls) private var hideDuringCalls = false
     @AppStorage(Prefs.hideFromScreenshots) private var hideFromScreenshots = false
+    @AppStorage(Prefs.hideInMissionControl) private var hideInMissionControl = true
     @AppStorage(Prefs.showDuringRemoteDesktop) private var showDuringRemoteDesktop = true
 
     @AppStorage(Prefs.showMedia) private var showMedia = true
@@ -177,6 +178,7 @@ struct SettingsView: View {
                     Toggle("Keep showing during Chrome Remote Desktop", isOn: $showDuringRemoteDesktop)
                 }
                 Toggle("Hide from screenshots", isOn: $hideFromScreenshots)
+                Toggle("Hide in Mission Control", isOn: $hideInMissionControl)
             } header: {
                 Text("Screen capture")
             } footer: {

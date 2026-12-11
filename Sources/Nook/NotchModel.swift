@@ -15,7 +15,7 @@ final class NotchModel: ObservableObject {
     static let ear: CGFloat = 9
     static let expandedWidth: CGFloat = 330
     static let alertRowHeight: CGFloat = 38
-    static let panelSize = CGSize(width: 460, height: 260)
+    static let panelSize = CGSize(width: 460, height: 320)
 
     @Published var expanded = false
     /// Pointer is over the collapsed notch; it swells slightly as a hint.
@@ -36,26 +36,53 @@ final class NotchModel: ObservableObject {
     /// Agent threads seen on this Mac (key: `AgentSession.id`) and on the other Mac.
     @Published var sessions: [String: AgentSession] = [:]
     @Published var remoteSessions: [String: [AgentSession]] = [:]
+    /// The latest threads from the Claude and Codex apps' own records.
+    @Published var recent: [AgentSession] = []
+    /// Claude or Codex is open: the right side shows the agents, not the waveform.
+    @Published var agentAppRunning = false
     /// What the expanded notch shows.
     @Published var panel: Panel = .player
 
     enum Panel { case player, agents }
 
-    /// Every known thread, the one that needs the user first, then busy, then idle.
+    /// This Mac's threads: the apps' recent list, with what the hooks know
+    /// about each (busy, waiting, the last prompt) laid over it.
+    var localThreads: [AgentSession] {
+        var merged: [String: AgentSession] = [:]
+        for thread in recent { merged[thread.id] = thread }
+        for live in sessions.values {
+            var thread = live
+            if let known = merged[live.id] {
+                if thread.title.isEmpty { thread.title = known.title }
+                if thread.folder.isEmpty { thread.folder = known.folder }
+                // Claude's own record of a running turn is the surer sign; the
+                // hooks still tell what the thread was asked.
+                if known.source == "claude", known.updated >= thread.updated { thread.state = known.state }
+                thread.updated = max(thread.updated, known.updated)
+            }
+            merged[live.id] = thread
+        }
+        return Array(merged.values)
+    }
+
+    /// The latest threads from both Macs, the one that needs the user first,
+    /// then the busy ones, then the newest.
     var threads: [AgentSession] {
         guard Prefs.bool(Prefs.showWorking) else { return [] }
-        let everything: [AgentSession] = Array(sessions.values) + remoteSessions.values.flatMap { $0 }
-        let all = everything.filter { thread in
-            guard let seenAt = seen[thread.id] else { return true }
-            return thread.updated > seenAt
+        var all: [AgentSession] = localThreads + remoteSessions.values.flatMap { $0 }
+        // An alert whose thread is not in the lists still gets a row.
+        for alert in alerts where !all.contains(where: { $0.source == alert.source && $0.session == alert.session && $0.host == alert.host }) {
+            all.append(AgentSession(source: alert.source, session: alert.session, host: alert.host,
+                                    state: .waiting, updated: alert.created))
         }
-        return all.map { thread in
+        let marked = all.map { thread in
             var thread = thread
             let waiting = alerts.contains { $0.source == thread.source && $0.session == thread.session && $0.host == thread.host }
             if waiting { thread.state = .waiting } else if thread.state == .waiting { thread.state = .done }
             return thread
         }
         .sorted { ($0.state.rank, $1.updated) < ($1.state.rank, $0.updated) }
+        return Array(marked.prefix(RecentThreads.limit))
     }
 
     var workingCount: Int { threads.filter { $0.state == .working }.count }
@@ -81,8 +108,9 @@ final class NotchModel: ObservableObject {
 
     var expandedSize: CGSize {
         if panel == .agents {
+            // Six rows show at once; the rest scroll.
             let rows = CGFloat(max(1, min(threads.count, 6)))
-            return CGSize(width: Self.expandedWidth, height: topInset + 10 + rows * Self.threadRowHeight + 10)
+            return CGSize(width: Self.expandedWidth, height: topInset + 8 + rows * Self.threadRowHeight + 10)
         }
         return CGSize(width: Self.expandedWidth,
                height: topInset + (hasPhysicalNotch ? 100 : 110) + (alerts.isEmpty ? 0 : Self.alertRowHeight))
@@ -102,8 +130,11 @@ final class NotchModel: ObservableObject {
         case .done: return 58
         case .volume, .charging: return 56
         case nil:
-            if !alerts.isEmpty { return 58 }
-            if mediaVisible { return baseSize.height + (workingCount > 0 ? 10 : 0) }
+            // An alert from the other Mac names that Mac, which takes more room.
+            if let alert = alerts.first { return alert.host.isEmpty ? 58 : 84 }
+            // The agent status fits the same slot as the waveform, so the notch
+            // does not grow over the menu bar icons next to it.
+            if mediaVisible { return baseSize.height }
             return 40
         }
     }
@@ -151,10 +182,11 @@ final class NotchModel: ObservableObject {
     /// status) the thread list. With only one of them around, it takes all.
     func hoverTarget(at point: CGPoint, on screen: NSScreen) -> Panel? {
         guard openZone(on: screen).contains(point) else { return nil }
-        // Beside music the right half belongs to the agents only while one works
-        // (that is when it shows them); otherwise the waveform is the player's.
-        // The player is the default; the thread list only while an agent works.
-        let hasThreads = workingCount > 0
+        // Something waits for the user: hovering shows what, in the thread list.
+        if !alerts.isEmpty { return .agents }
+        // The right half belongs to the agents while Claude or Codex is open (it
+        // shows their status then); otherwise it is the player's waveform.
+        let hasThreads = agentAppRunning && !threads.isEmpty
         switch (mediaVisible, hasThreads) {
         case (true, true): return point.x < screen.frame.midX ? .player : .agents
         case (false, true): return .agents
@@ -198,7 +230,8 @@ final class NotchModel: ObservableObject {
     }
 
     /// Records what a thread is doing. Empty details keep what was known.
-    func note(source: String, session: String, state: AgentSession.State, folder: String = "", prompt: String = "") {
+    func note(source: String, session: String, state: AgentSession.State,
+              folder: String = "", prompt: String = "", title: String = "") {
         guard !session.isEmpty else { return }
         let id = "|\(source)|\(session)"
         var thread = sessions[id] ?? AgentSession(source: source, session: session, state: state, updated: Date())
@@ -206,30 +239,18 @@ final class NotchModel: ObservableObject {
         thread.updated = Date()
         if !folder.isEmpty { thread.folder = folder }
         if !prompt.isEmpty { thread.prompt = prompt }
+        if !title.isEmpty { thread.title = title }
         sessions[id] = thread
     }
 
-    /// Threads the user already looked at, until they say something new.
-    private var seen: [String: Date] = [:]
-
-    /// A finished thread the user opened leaves the list; it comes back with
-    /// its next activity.
-    func forget(_ thread: AgentSession) {
-        guard thread.state == .done else { return }
-        seen[thread.id] = thread.updated
-        if thread.host.isEmpty { sessions[thread.id] = nil }
-        else { remoteSessions[thread.host]?.removeAll { $0.id == thread.id } }
-    }
-
     /// Without a word for a long time a busy thread is no longer busy, and an
-    /// idle one leaves the list.
+    /// idle one is left to the apps' recent list.
     func pruneSessions() {
         var pruned = sessions
         for (id, thread) in sessions {
             let age = Date().timeIntervalSince(thread.updated)
             if thread.state == .working, age > 600 { pruned[id]?.state = .done }
-            if thread.state != .working, age > 45 * 60,
-               !alerts.contains(where: { $0.host.isEmpty && $0.session == thread.session }) { pruned[id] = nil }
+            if thread.state == .done, age > 6 * 3600 { pruned[id] = nil }
         }
         if pruned != sessions { sessions = pruned }
     }

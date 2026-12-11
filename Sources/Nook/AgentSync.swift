@@ -20,8 +20,7 @@ final class AgentSync {
     private static let alertLifetime: TimeInterval = 6 * 3600
 
     init() {
-        let logs = (Bundle.main.object(forInfoDictionaryKey: "NookLogDirectory") as? String).map { URL(fileURLWithPath: $0) }
-        directory = logs?.deletingLastPathComponent().appendingPathComponent("state")
+        directory = ProjectFolder.url?.appendingPathComponent("state")
     }
 
     func start() {
@@ -39,7 +38,7 @@ final class AgentSync {
              "created": $0.created.timeIntervalSince1970] as [String: Any]
         } : []
         let shared = enabled ? threads.filter { $0.host.isEmpty }.map {
-            ["source": $0.source, "session": $0.session, "folder": $0.folder, "prompt": $0.prompt,
+            ["source": $0.source, "session": $0.session, "folder": $0.folder, "prompt": $0.prompt, "title": $0.title,
              "state": $0.state.rawValue, "updated": $0.updated.timeIntervalSince1970] as [String: Any]
         } : []
         let body: [String: Any] = ["alerts": entries, "threads": shared]
@@ -86,6 +85,7 @@ final class AgentSync {
                       let state = AgentSession.State(rawValue: entry["state"] as? String ?? "") else { return nil }
                 return AgentSession(source: source, session: session, host: name,
                                     folder: entry["folder"] as? String ?? "", prompt: entry["prompt"] as? String ?? "",
+                                    title: entry["title"] as? String ?? "",
                                     state: state, updated: Date(timeIntervalSince1970: entry["updated"] as? Double ?? updated))
             }
             onRemote?(name, alerts, threads)

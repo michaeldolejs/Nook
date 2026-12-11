@@ -11,6 +11,21 @@ nook = f"{home}/Applications/Nook.app/Contents/MacOS/Nook"
 wrapper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "codex-notify.sh")
 stamp = time.strftime("%Y%m%d-%H%M%S")
 
+# The projects folder in Dropbox was renamed; other tools in the same folder
+# (the limit-meter status line, for one) keep working once paths follow it.
+RENAMED = {"___VIBE-PROJECTS": "___CODING-PROJECTS"}
+for path in (f"{home}/.claude/settings.json", f"{home}/.codex/config.toml"):
+    if not os.path.exists(path):
+        continue
+    text = open(path).read()
+    fixed = text
+    for old, new in RENAMED.items():
+        fixed = fixed.replace(old, new)
+    if fixed != text:
+        shutil.copy(path, f"{path}.bak-{stamp}")
+        open(path, "w").write(fixed)
+        print("Paths updated in", path)
+
 # Claude Code
 path = f"{home}/.claude/settings.json"
 settings = json.load(open(path))

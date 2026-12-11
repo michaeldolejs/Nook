@@ -12,8 +12,7 @@ final class AutoUpdater {
     private static let settle: TimeInterval = 30
 
     init() {
-        let logs = (Bundle.main.object(forInfoDictionaryKey: "NookLogDirectory") as? String).map { URL(fileURLWithPath: $0) }
-        project = logs?.deletingLastPathComponent()
+        project = ProjectFolder.url
     }
 
     func start() {

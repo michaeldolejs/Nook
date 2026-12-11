@@ -38,10 +38,12 @@ struct AgentAlert: Identifiable, Equatable {
         if host.isEmpty, source == "codex", UUID(uuidString: session) != nil,
            let url = URL(string: "codex://threads/\(session.lowercased())"), NSWorkspace.shared.open(url) { return }
         if host.isEmpty, source == "claude" {
-            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
-            let path = session.isEmpty || session.rangeOfCharacter(from: allowed.inverted) != nil
+            // The app's link wants its own session id, not the one hooks report.
+            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+            let desktop = ClaudeSessions.entry(for: session)?.id ?? ""
+            let path = desktop.isEmpty || desktop.rangeOfCharacter(from: allowed.inverted) != nil
                 ? "needs-input?source=nook"
-                : "continue?session=\(session)&source=nook"
+                : "continue?session=\(desktop)&source=nook"
             if let url = URL(string: "claude://code/\(path)"), NSWorkspace.shared.open(url) { return }
         }
         for id in bundleIDs {
@@ -67,6 +69,8 @@ struct AgentSession: Identifiable, Equatable {
     var host = ""
     var folder = ""
     var prompt = ""
+    /// The thread's title in the Claude app, when it has one.
+    var title = ""
     var state: State
     var updated: Date
 
@@ -132,9 +136,7 @@ enum AgentBridge {
     /// folder (set at build time), so a log from either Mac can be read on the other.
     static func log(_ line: String) {
         let fallback = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Nook")
-        let configured = (Bundle.main.object(forInfoDictionaryKey: "NookLogDirectory") as? String)
-            .map { URL(fileURLWithPath: $0) }
-        let dir = configured ?? fallback
+        let dir = ProjectFolder.url?.appendingPathComponent("logs") ?? fallback
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let host = Host.current().localizedName?.replacingOccurrences(of: " ", with: "-") ?? "Mac"
         let file = dir.appendingPathComponent("nook-\(host).log")

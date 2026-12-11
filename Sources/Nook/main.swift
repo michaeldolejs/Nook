@@ -84,10 +84,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard Prefs.bool(Prefs.showBattery) else { return }
             self?.model.show(.charging(level: level, pluggedIn: pluggedIn))
         }
-        capture.onChange = { [weak self] capturing in
-            guard let self else { return }
-            if capturing { self.panel.orderOut(nil) } else { self.panel.orderFrontRegardless() }
-        }
+        capture.onChange = { [weak self] _ in self?.updatePanelVisibility() }
+        // Mission Control has no notification; its full-screen shield window
+        // (WindowManager, layer 19) gives it away. Window names would need the
+        // screen recording permission, so owner and layer have to do.
+        Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.checkMissionControl() }
         capture.start()
         mediaKeys.handler = { [weak self] key, isDown, modifiers in
             self?.handleVolumeKey(key, isDown: isDown, modifiers: modifiers) ?? false
@@ -102,11 +103,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.model.setRemote(Prefs.bool(Prefs.showAgents) ? alerts : [], from: host)
             if self.model.remoteSessions[host] ?? [] != threads { self.model.remoteSessions[host] = threads }
         }
-        model.$alerts.combineLatest(model.$sessions)
+        model.$alerts.combineLatest(model.$sessions, model.$recent)
             .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.publishAgents() }
             .store(in: &cancellables)
         sync.start()
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            workspace.addObserver(self, selector: #selector(updateAgentApps), name: name, object: nil)
+        }
+        updateAgentApps()
+        refreshRecent()
+        Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.refreshRecent() }
         updater.start()
         updateMediaKeyTap()
         DistributedNotificationCenter.default().addObserver(
@@ -223,12 +231,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func noteThread(_ note: Notification, state: AgentSession.State) {
         let info = note.userInfo ?? [:]
-        model.note(source: info["source"] as? String ?? "", session: info["session"] as? String ?? "", state: state,
-                   folder: info["folder"] as? String ?? "", prompt: info["prompt"] as? String ?? "")
+        let source = info["source"] as? String ?? ""
+        let session = info["session"] as? String ?? ""
+        let title = source == "claude" ? ClaudeSessions.entry(for: session)?.title ?? "" : ""
+        model.note(source: source, session: session, state: state,
+                   folder: info["folder"] as? String ?? "", prompt: info["prompt"] as? String ?? "", title: title)
+    }
+
+    private var inMissionControl = false
+
+    private func checkMissionControl() {
+        var now = false
+        if Prefs.bool(Prefs.hideInMissionControl) {
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            now = list.contains { window in
+                let bounds = window[kCGWindowBounds as String] as? [String: CGFloat] ?? [:]
+                return window[kCGWindowOwnerName as String] as? String == "WindowManager"
+                    && window[kCGWindowLayer as String] as? Int == 19
+                    && (bounds["Width"] ?? 0) >= 600
+            }
+        }
+        guard now != inMissionControl else { return }
+        inMissionControl = now
+        updatePanelVisibility()
+    }
+
+    /// Hidden while the screen is recorded or shared, and in Mission Control.
+    /// It fades out and back in rather than blinking away.
+    private var panelHidden = false
+
+    private func updatePanelVisibility() {
+        let hide = capture.capturing || inMissionControl
+        guard hide != panelHidden else { return }
+        panelHidden = hide
+        if hide {
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.18
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                guard let self, self.panelHidden else { return }
+                self.panel.orderOut(nil)
+            })
+        } else {
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.3
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().alphaValue = 1
+            }
+        }
+    }
+
+    /// Whether Claude or Codex is open.
+    @objc private func updateAgentApps() {
+        let ids: Set<String> = ["com.anthropic.claudefordesktop", "com.openai.codex"]
+        let running = NSWorkspace.shared.runningApplications.contains { ids.contains($0.bundleIdentifier ?? "") }
+        if model.agentAppRunning != running { model.agentAppRunning = running }
+    }
+
+    /// Reads the apps' recent threads off the main thread.
+    private func refreshRecent() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let recent = RecentThreads.load()
+            DispatchQueue.main.async {
+                guard let self, self.model.recent != recent else { return }
+                self.model.recent = recent
+            }
+        }
     }
 
     private func publishAgents() {
-        sync.publish(alerts: model.alerts, threads: Array(model.sessions.values))
+        sync.publish(alerts: model.alerts, threads: model.localThreads)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -279,8 +354,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if inside {
             closeWork?.cancel()
             closeWork = nil
-            // With an alert waiting, hovering does not pull the player open.
-            guard !model.expanded, model.alerts.isEmpty, Prefs.bool(Prefs.openOnHover) else { return }
+            // With an alert waiting, hovering opens the thread list, not the player.
+            guard !model.expanded, Prefs.bool(Prefs.openOnHover) else { return }
             // Only the pointer up in the menu-bar strip opens it, so passing
             // just below the notch does not. The left half opens the player,
             // the right half the agent threads.

@@ -37,4 +37,5 @@ PLIST
 /usr/libexec/PlistBuddy -c "Set :NookLogDirectory $PWD/logs" "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
 echo "Done: $APP"
-[[ "$1" == "run" ]] && open "$APP"
+# An "if", so a plain build still ends with success (launch.sh checks it).
+if [[ "$1" == "run" ]]; then open "$APP"; fi

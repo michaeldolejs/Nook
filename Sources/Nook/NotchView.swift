@@ -126,6 +126,14 @@ private struct CollapsedContent: View {
     /// Only the artwork beside a real notch keeps its slot centred.
     private var iconHugsEdge: Bool { usesCenter || model.hud != nil || !model.alerts.isEmpty }
 
+    /// Music beside a real notch: the cover sits as far from the side as from
+    /// the bottom, and the right side mirrors it.
+    private var mediaSlots: Bool {
+        !usesCenter && model.mediaVisible && model.hud == nil && model.alerts.isEmpty
+    }
+    private var artworkSize: CGFloat { (model.baseSize.height - 10) * 0.9 }
+    private var mediaInset: CGFloat { (model.baseSize.height - artworkSize) / 2 }
+
     var body: some View {
         VStack(spacing: 0) {
             slots
@@ -148,10 +156,14 @@ private struct CollapsedContent: View {
             // Fixed slots, so an empty one still holds its place and the centre
             // stays centred. Slot content hugs the outer edge.
             Color.clear.frame(width: model.sideWidth)
-                .overlay(alignment: iconHugsEdge ? .leading : .center) { left.padding(.leading, iconHugsEdge ? 7 : 0) }
+                .overlay(alignment: mediaSlots ? .leading : iconHugsEdge ? .leading : .center) {
+                    left.padding(.leading, mediaSlots ? mediaInset : iconHugsEdge ? 7 : 0)
+                }
             center.frame(width: model.centerWidth)
             Color.clear.frame(width: model.sideWidth)
-                .overlay(alignment: usesCenter ? .trailing : .center) { right.padding(.trailing, usesCenter ? 7 : 0) }
+                .overlay(alignment: mediaSlots ? .trailing : usesCenter ? .trailing : .center) {
+                    right.padding(.trailing, mediaSlots ? mediaInset : usesCenter ? 7 : 0)
+                }
         }
         .padding(.horizontal, NotchModel.ear)
         .frame(height: model.baseSize.height)
@@ -194,9 +206,30 @@ private struct CollapsedContent: View {
             symbol("checkmark.circle.fill", color: .green)
         case nil:
             if !model.alerts.isEmpty {
-                symbol("sparkle", color: .orange)
+                // The other Mac's alert shows that Mac; this one's the sparkle.
+                symbol(model.alerts.first?.host.isEmpty == false ? "desktopcomputer" : "sparkle", color: .orange)
             } else if model.mediaVisible {
-                Artwork(image: media.artwork, size: (model.baseSize.height - 10) * 0.95, radius: 5)
+                let size = artworkSize
+                Artwork(image: media.artwork, size: size, radius: 5)
+                    .overlay {
+                        // With the agents on the right, the waveform moves onto
+                        // the cover; a click on it plays or pauses.
+                        if model.agentAppRunning {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(.black.opacity(media.isPlaying ? 0.35 : 0.5))
+                                if media.isPlaying {
+                                    PlayingBars(active: true).frame(width: size * 0.5, height: size * 0.45)
+                                } else {
+                                    Image(systemName: "pause.fill")
+                                        .font(.system(size: size * 0.38, weight: .bold))
+                                        .foregroundStyle(.white.opacity(0.85))
+                                }
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture { media.playPause() }
+                        }
+                    }
             } else if model.workingCount > 0 {
                 WorkingSparkle()
             }
@@ -247,13 +280,15 @@ private struct CollapsedContent: View {
                 if usesCenter || model.alerts.count > 1 {
                     CountBadge(count: model.alerts.count)
                 } else {
-                    label(alert.displayName)
+                    // From the other Mac the label names that Mac instead.
+                    label(alert.host.isEmpty ? alert.displayName : alert.host)
                 }
             } else if model.mediaVisible {
                 // Beside the music, the right side tells how the agents are doing.
-                // While an agent works the right side shows it; otherwise the waveform.
-                if model.workingCount > 0 {
-                    AgentStatus(working: model.workingCount, threads: model.threads.count)
+                // With Claude or Codex open the right side shows the agents;
+                // otherwise the waveform.
+                if model.agentAppRunning {
+                    AgentStatus(working: model.workingCount, threads: model.workingCount)
                 } else {
                     PlayPauseBars(media: media)
                         .frame(width: 16, height: 12)
@@ -594,19 +629,23 @@ private struct ThreadList: View {
     @ObservedObject var model: NotchModel
 
     var body: some View {
-        let threads = Array(model.threads.prefix(6))
-        VStack(spacing: 0) {
-            if threads.isEmpty {
-                Text("No threads yet")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .frame(height: NotchModel.threadRowHeight)
-            }
-            ForEach(threads) { thread in
-                ThreadRow(model: model, thread: thread)
+        let threads = model.threads
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 0) {
+                if threads.isEmpty {
+                    Text("No threads yet")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .frame(height: NotchModel.threadRowHeight)
+                }
+                ForEach(threads) { thread in
+                    ThreadRow(model: model, thread: thread)
+                }
             }
         }
-        .padding(.top, model.topInset + 10)
+        .frame(height: CGFloat(max(1, min(threads.count, 6))) * NotchModel.threadRowHeight)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(.top, model.topInset + 8)
         .padding(.horizontal, model.hasPhysicalNotch ? 14 : 12)
         .padding(.bottom, 10)
         .frame(width: model.expandedSize.width, height: model.expandedSize.height, alignment: .top)
@@ -618,7 +657,9 @@ private struct ThreadRow: View {
     let thread: AgentSession
 
     private var title: String {
-        [thread.displayName, thread.folder, thread.host].filter { !$0.isEmpty }.joined(separator: " · ")
+        // The thread's own title reads best; the project folder stands in for it.
+        [thread.displayName, thread.title.isEmpty ? thread.folder : thread.title, thread.host]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private var detail: String {
@@ -626,7 +667,8 @@ private struct ThreadRow: View {
         case .waiting:
             return model.alerts.first { $0.session == thread.session && $0.host == thread.host }?.message ?? "Needs you"
         case .working: return thread.prompt.isEmpty ? "Working…" : thread.prompt
-        case .done: return thread.prompt.isEmpty ? "Done" : thread.prompt
+        // An idle thread: what it was last asked, or at least where it works.
+        case .done: return thread.prompt.isEmpty ? (thread.folder.isEmpty ? "Idle" : thread.folder) : thread.prompt
         }
     }
 
@@ -676,9 +718,6 @@ private struct ThreadRow: View {
         .onHover { inside in
             if inside { model.hoveredControl = thread.id } else if model.hoveredControl == thread.id { model.hoveredControl = nil }
         }
-        .onTapGesture {
-            thread.open()
-            model.forget(thread)
-        }
+        .onTapGesture { thread.open() }
     }
 }
